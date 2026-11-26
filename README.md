@@ -24,6 +24,7 @@ All of these numbers can be changed in Settings or under **Suggestion settings**
 - **Progress:** weekly kilometres as columns (12 weeks and 6 months start at the current week; All shows your whole history) (what's still planned this week drawn dashed), tap a week for its numbers. Totals, best week.
 - **Milestones:** a 10 km week, then 20, 30… (the step is a setting) with the week you first reached each one.
 - **Streak:** weeks in a row with more kilometres than the week before. This week joins as soon as you beat last week.
+- **Indoor cycling:** log a ride instead of a run (or as an extra) by ticking "Indoor cycling". 2 km cycled count as 1 km run for your streak, so a 4.5 km run takes 9 km on the bike. Rides don't count toward your running kilometres, milestones or the next week's plan; a ride that replaces a planned run keeps the plan going as if you'd run it.
 - **Export / Import:** a JSON file of all runs and settings.
 
 ## Run it

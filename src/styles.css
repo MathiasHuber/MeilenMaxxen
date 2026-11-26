@@ -264,3 +264,8 @@ textarea {
 .stone span { font-size: 0.65rem; color: var(--muted); }
 .stone.next { border-style: dashed; background: none; }
 .chip:disabled { opacity: 0.35; cursor: default; }
+.mark.done.bike { background: var(--surface); color: var(--accent); border-color: var(--accent); border-style: dashed; }
+.bike-toggle { white-space: normal; margin-bottom: 4px; }
+.bike-toggle .muted { font-weight: 400; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; flex-wrap: wrap; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }

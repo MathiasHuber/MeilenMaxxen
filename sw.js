@@ -1,5 +1,5 @@
 // Offline support: cache the app shell, serve cache first, refresh in the background.
-const CACHE = "meilenmaxxen-v1";
+const CACHE = "meilenmaxxen-v2";
 const ASSETS = ["./", "index.html", "src/styles.css", "src/app.js", "src/mileage.js", "src/dates.js", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {

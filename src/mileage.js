@@ -34,7 +34,19 @@ export const floorHalf = (x) => Math.floor(x * 2 + 1e-9) / 2;
 const sum = (xs) => round1(xs.reduce((a, b) => a + b, 0));
 
 /** The distance a run counts with for planning: what was run, otherwise what was planned. */
-export const runKm = (r) => r.actual ?? r.planned ?? 0;
+export const isRide = (r) => r.sport === "bike";
+
+/** Indoor cycling counts at this ratio: 2 km on the bike for 1 km of running. */
+export const BIKE_RATIO = 2;
+
+/** Running km a ride stands in for. */
+export const rideCredit = (r) => round1((r.actual ?? 0) / BIKE_RATIO);
+
+/**
+ * The distance a run counts with for planning: what was run, otherwise what was planned.
+ * A ride counts with the run it replaced (if it replaced a planned one), so the plan carries on.
+ */
+export const runKm = (r) => (isRide(r) ? r.planned ?? 0 : r.actual ?? r.planned ?? 0);
 
 export const isDone = (r) => r.actual != null;
 export const isMissed = (r, today) => r.actual == null && r.date < today;
@@ -48,8 +60,14 @@ export function runsInWeek(runs, monday) {
 
 export const runsOn = (runs, date) => runs.filter((r) => r.date === date);
 
-/** Kilometres actually run in a week. */
-export const actualTotal = (runs, monday) => sum(runsInWeek(runs, monday).map((r) => r.actual ?? 0));
+/** Kilometres actually run in a week (indoor cycling not included). */
+export const actualTotal = (runs, monday) => sum(runsInWeek(runs, monday).map((r) => (isRide(r) ? 0 : r.actual ?? 0)));
+
+/** Kilometres cycled in a week. */
+export const rideTotal = (runs, monday) => sum(runsInWeek(runs, monday).map((r) => (isRide(r) ? r.actual ?? 0 : 0)));
+
+/** A week's kilometres for the streak: running, plus indoor cycling at half. */
+export const streakTotal = (runs, monday) => round1(actualTotal(runs, monday) + rideTotal(runs, monday) / BIKE_RATIO);
 
 /** A week's volume for planning: logged runs as run, the rest as planned. */
 export const plannedTotal = (runs, monday) => sum(runsInWeek(runs, monday).map(runKm));
@@ -268,14 +286,15 @@ export function weeklySeries(runs, lastMonday) {
 }
 
 /**
- * Weeks in a row in which you ran more km than the week before (which must have some). Only logged km count.
+ * Weeks in a row with more km than the week before (which must have some). Only logged km count;
+ * indoor cycling counts at half (`streakTotal`).
  * The current week joins the streak as soon as it beats last week; until then the streak runs to last week.
  */
 export function streakWeeks(runs, today) {
   const thisWeek = weekStart(today);
   const beats = (w) => {
-    const before = actualTotal(runs, addDays(w, -7));
-    return before > 0 && actualTotal(runs, w) > before; // your first week has nothing to beat yet
+    const before = streakTotal(runs, addDays(w, -7));
+    return before > 0 && streakTotal(runs, w) > before; // your first week has nothing to beat yet
   };
   let w = beats(thisWeek) ? thisWeek : addDays(thisWeek, -7);
   let n = 0;
@@ -329,7 +348,8 @@ function cleanRun(r) {
   if (!r || typeof r !== "object" || typeof r.id !== "string" || !isDateKey(r.date)) return null;
   const planned = kmValue(r.planned), actual = kmValue(r.actual);
   if (planned == null && actual == null) return null;
-  return { id: r.id.slice(0, 40), date: r.date, planned, actual, long: r.long === true };
+  const run = { id: r.id.slice(0, 40), date: r.date, planned, actual, long: r.long === true };
+  return r.sport === "bike" && actual != null ? { ...run, sport: "bike" } : run;
 }
 
 function cleanSettings(s) {

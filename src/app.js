@@ -1,5 +1,5 @@
 import {
-  createState, migrate, round1, runKm, isDone, isMissed, runsInWeek, runsOn, actualTotal, plannedTotal, template,
+  createState, migrate, round1, runKm, isDone, isMissed, isRide, rideCredit, rideTotal, BIKE_RATIO, runsInWeek, runsOn, actualTotal, plannedTotal, template,
   baseline, increaseCheck, suggestWeek, runsFromItems, bestFreeDay, defaultLongDay, weeklySeries, streakWeeks, milestones,
   moveRun, deleteRun, updateRun, setLong, makeBackup, readBackup, planAhead, futurePlanned, floorHalf,
 } from "./mileage.js";
@@ -71,7 +71,7 @@ const FLAME = `<svg class="flame" viewBox="0 0 24 24" aria-hidden="true"><path d
 function streakBadge() {
   const weeks = streakWeeks(state.runs, todayKey());
   const label = weeks ? `${weeks}-week streak` : "No streak yet";
-  return `<span class="streak ${weeks ? "on" : ""}" title="Weeks in a row with more kilometres than the week before">${FLAME}${esc(label)}</span>`;
+  return `<span class="streak ${weeks ? "on" : ""}" title="Weeks in a row with more kilometres than the week before (indoor cycling counts at half)">${FLAME}${esc(label)}</span>`;
 }
 
 // ---------- rendering ----------
@@ -85,26 +85,43 @@ function render() {
   app.innerHTML = views[view]();
 }
 
-/** Log form for a run: distance pre-filled with what was planned (or logged). */
+/**
+ * Log form for a run: distance pre-filled with what was planned (or logged). Ticking indoor cycling
+ * switches the distance to cycling km (twice the running km).
+ */
 function logForm(r) {
   const value = r ? r.actual ?? r.planned ?? defaultRunKm() : defaultRunKm();
   const id = r ? r.id : "extra";
-  return `<div class="log-form">
+  return `${bikeToggle(`bike-${id}`, `log-${id}`, r != null && isRide(r))}
+  <div class="log-form">
     <span class="stepper">
       <button class="btn icon" data-action="log-step" data-id="${esc(id)}" data-delta="-0.1" aria-label="0.1 km less">−</button>
       <input class="km-input" id="log-${esc(id)}" inputmode="decimal" autocomplete="off" value="${esc(num(value))}" aria-label="Kilometres run">
       <button class="btn icon" data-action="log-step" data-id="${esc(id)}" data-delta="0.1" aria-label="0.1 km more">+</button>
     </span>
-    <span class="muted">km</span>
-    <button class="btn primary" data-action="log-save" data-id="${esc(id)}">${r?.actual != null ? "Save" : "Log run"}</button>
+    <span class="muted" id="log-${esc(id)}-unit">${r != null && isRide(r) ? "km cycled" : "km"}</span>
+    <button class="btn primary" data-action="log-save" data-id="${esc(id)}">${r?.actual != null ? "Save" : "Log"}</button>
   </div>`;
+}
+
+/** "Indoor cycling instead" checkbox; toggling it converts the distance in `inputId`. */
+function bikeToggle(checkId, inputId, checked) {
+  return `<label class="check bike-toggle"><input type="checkbox" id="${esc(checkId)}" data-input="bike-toggle" data-for="${esc(inputId)}" ${checked ? "checked" : ""}>
+    Indoor cycling <span class="small muted">(${BIKE_RATIO} km cycling = 1 km running, counts for your streak)</span></label>`;
 }
 
 /** A run with its status and log controls. `extras` adds move and delete (calendar). */
 function runCard(r, today, extras = false) {
   const tags = [r.long ? `<span class="tag long">Long run</span>` : ""];
   let body;
-  if (isDone(r) && ui.logOpen !== r.id) {
+  if (isDone(r) && isRide(r) && ui.logOpen !== r.id) {
+    tags.push(`<span class="tag done">Indoor cycling</span>`);
+    body = `<div class="run-edit">
+      <span><span class="run-km">${km(r.actual)}</span> <span class="muted small">cycled, counts as ${km(rideCredit(r))}${r.planned != null ? ` (instead of a ${km(r.planned)} run)` : ""}</span></span>
+      <span class="row"><button class="btn small" data-action="log-open" data-id="${esc(r.id)}">Change</button>
+      <button class="btn small" data-action="log-undo" data-id="${esc(r.id)}">Undo</button></span>
+    </div>`;
+  } else if (isDone(r) && ui.logOpen !== r.id) {
     const diff = r.planned != null ? round1(r.actual - r.planned) : null;
     const vs = diff == null ? `<span class="muted small">not planned</span>`
       : diff === 0 ? `<span class="muted small">as planned</span>`
@@ -125,7 +142,7 @@ function runCard(r, today, extras = false) {
       <button class="btn small danger" data-action="delete-run" data-id="${esc(r.id)}">Delete</button>
     </div>` : "";
   return `<div class="run">
-    <div class="run-head"><span class="run-title">${extras ? (r.long ? "" : "Run") : esc(dayLabel(r.date))} ${tags.join("")}</span></div>
+    <div class="run-head"><span class="run-title">${extras ? (r.long || isRide(r) ? "" : "Run") : esc(dayLabel(r.date))} ${tags.join("")}</span></div>
     ${body}${move}
   </div>`;
 }
@@ -147,6 +164,7 @@ function todayView() {
   }
   const planned = plannedTotal(state.runs, thisWeek);
   const ran = actualTotal(state.runs, thisWeek);
+  const cycled = rideTotal(state.runs, thisWeek);
   const base = baseline(state.runs, thisWeek);
   const todays = runsOn(state.runs, today);
   const open = state.runs.filter((r) => isMissed(r, today) && r.date >= addDays(thisWeek, -7)).sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -167,15 +185,16 @@ function todayView() {
       <div class="row between"><span class="small muted">This week</span><span class="small muted">${esc(weekRange(thisWeek))}</span></div>
       <div class="big">${km(ran)} <small>of ${km(planned)}</small></div>
       <div class="bar" role="img" aria-label="${esc(`${num(ran)} of ${num(planned)} km`)}"><span style="width:${planned ? Math.min(100, (ran / planned) * 100) : 0}%"></span></div>
+      ${cycled ? `<p class="small">+ ${km(cycled)} indoor cycling, counts as ${km(cycled / BIKE_RATIO)} for your streak</p>` : ""}
       ${base.week ? `<p class="small muted">${esc(weekName(base.week))}: ${km(base.total)}</p>` : ""}
     </div>
     ${todayCard}${openCard}${planHint}${extraRun()}`;
 }
 
 function extraRun() {
-  if (ui.logOpen !== "extra") return `<button class="btn block" data-action="log-open" data-id="extra">+ Log a run that wasn't planned</button>`;
+  if (ui.logOpen !== "extra") return `<button class="btn block" data-action="log-open" data-id="extra">+ Log an extra run or indoor cycling</button>`;
   return `<div class="card">
-    <strong>Log an extra run</strong>
+    <strong>Log an extra run or indoor cycling</strong>
     <div class="row wrap" style="margin:8px 0"><label class="inline small">Day <input type="date" id="extra-date" value="${todayKey()}" max="${todayKey()}"></label></div>
     ${logForm(null)}
     <button class="btn link" data-action="log-close">Cancel</button>
@@ -192,8 +211,8 @@ function calendarView() {
   const cells = [];
   for (let k = gridStart; k <= gridEnd; k = addDays(k, 1)) {
     const marks = runsOn(state.runs, k).map((r) => {
-      const cls = isDone(r) ? "done" : r.date < today ? "missed" : "planned";
-      const label = isDone(r) ? `${num(r.actual)} km run` : r.date < today ? `${num(r.planned)} km missed` : `${num(r.planned)} km planned`;
+      const cls = isDone(r) ? `done ${isRide(r) ? "bike" : ""}` : r.date < today ? "missed" : "planned";
+      const label = isDone(r) ? `${num(r.actual)} km ${isRide(r) ? "indoor cycling" : "run"}` : r.date < today ? `${num(r.planned)} km missed` : `${num(r.planned)} km planned`;
       return `<span class="mark ${cls} ${r.long ? "long" : ""}" title="${esc(label)}">${esc(num(isDone(r) ? r.actual : r.planned))}</span>`;
     }).join("");
     const cls = ["day", k.startsWith(ui.calMonth) ? "" : "out", k === today ? "today" : "", ui.calSelected === k ? "selected" : ""].join(" ");
@@ -214,6 +233,7 @@ function calendarView() {
         <span><span class="mark done">2.7</span> run</span>
         <span><span class="mark planned">3</span> planned</span>
         <span><span class="mark planned long">8</span> long run</span>
+        <span><span class="mark done bike">9</span> indoor cycling</span>
         <span><span class="mark missed">3</span> missed</span>
       </div>
     </div>
@@ -229,9 +249,10 @@ function dayDetail(k, today) {
     ${runs.length ? runs.map((r) => runCard(r, today, true)).join("") : `<p class="muted small">No run on this day.</p>`}
     <div class="run">
       <span class="small">${future ? "Plan a run on this day" : "Add a run you did on this day"}</span>
+      ${future ? "" : bikeToggle("add-bike", "add-km", false)}
       <div class="log-form">
         <input class="km-input" id="add-km" inputmode="decimal" autocomplete="off" value="${esc(num(defaultRunKm()))}" aria-label="Kilometres">
-        <span class="muted">km</span>
+        <span class="muted" id="add-km-unit">km</span>
         <button class="btn" data-action="add-on-day" data-date="${k}">${future ? "Add planned run" : "Add run"}</button>
       </div>
     </div>
@@ -308,7 +329,7 @@ function planRunRow(r, monday, today) {
     const d = dayInWeek(monday, wd);
     return `<option value="${d}" ${d === r.date ? "selected" : ""}>${esc(dayLabel(d))}</option>`;
   }).join("");
-  const status = isDone(r) ? `<span class="tag done">Ran ${km(r.actual)}</span>` : isMissed(r, today) ? `<span class="tag missed">Not logged</span>` : "";
+  const status = isDone(r) ? `<span class="tag done">${isRide(r) ? "Cycled" : "Ran"} ${km(r.actual)}</span>` : isMissed(r, today) ? `<span class="tag missed">Not logged</span>` : "";
   const kmControl = r.planned == null
     ? `<span class="small muted">Not planned</span>`
     : `<span class="stepper">
@@ -474,8 +495,9 @@ function progressView() {
     : weeklySeries(state.runs, lastPlanned);
   const ms = milestones(state.runs, today, state.settings.milestoneStep);
   const streak = streakWeeks(state.runs, today);
-  const total = round1(state.runs.reduce((a, r) => a + (r.actual ?? 0), 0));
-  const runsDone = state.runs.filter(isDone).length;
+  const total = round1(state.runs.reduce((a, r) => a + (isRide(r) ? 0 : r.actual ?? 0), 0));
+  const runsDone = state.runs.filter((r) => isDone(r) && !isRide(r)).length;
+  const cycledTotal = round1(state.runs.reduce((a, r) => a + (isRide(r) ? r.actual : 0), 0));
   const selWeek = series.find((w) => w.week === ui.chartSel) ?? series.filter((w) => w.week <= thisWeek).at(-1);
   const readout = selWeek
     ? `<strong>${esc(weekName(selWeek.week))}</strong> <span class="muted">(${esc(weekRange(selWeek.week))})</span>: ${km(selWeek.actual)} run${selWeek.week >= thisWeek && selWeek.planned !== selWeek.actual ? ` of ${km(selWeek.planned)} planned` : ""}` : "";
@@ -508,6 +530,7 @@ function progressView() {
     <div class="card">
       <div class="row">${streakBadge()}</div>
       <p class="small muted">Every week you run more kilometres than the week before adds to your streak. This week joins as soon as you've beaten last week${streak ? "" : ". Run a little more than last week to start one"}.</p>
+      <p class="small muted">Indoor cycling counts too, at ${BIKE_RATIO} km cycled for 1 km run: a 4.5 km run takes 9 km on the bike.${cycledTotal ? ` You've cycled ${km(cycledTotal)} so far.` : ""}</p>
     </div>`;
 }
 
@@ -636,14 +659,15 @@ const actions = {
     const id = el.dataset.id;
     const value = parseKm(document.getElementById(`log-${id}`).value);
     if (value == null || value <= 0) return false;
+    const sport = document.getElementById(`bike-${id}`)?.checked ? "bike" : undefined;
     const today = todayKey();
     const before = { reached: milestones(state.runs, today, state.settings.milestoneStep).reached, streak: streakWeeks(state.runs, today) };
     if (id === "extra") {
       const date = document.getElementById("extra-date").value;
       if (!isDateKey(date) || date > today) return false;
-      state = { ...state, runs: [...state.runs, { id: newId(), date, planned: null, actual: value, long: false }] };
+      state = { ...state, runs: [...state.runs, { id: newId(), date, planned: null, actual: value, long: false, sport }] };
     } else {
-      state = updateRun(state, id, { actual: value });
+      state = updateRun(state, id, { actual: value, sport });
     }
     ui.logOpen = null;
     ui.celebrate = achievements(before, today);
@@ -651,7 +675,7 @@ const actions = {
   "log-undo"(el) {
     const r = runById(el.dataset.id);
     if (!r) return false;
-    state = r.planned == null ? deleteRun(state, r.id) : updateRun(state, r.id, { actual: null });
+    state = r.planned == null ? deleteRun(state, r.id) : updateRun(state, r.id, { actual: null, sport: undefined });
   },
   "cal-month"(el) {
     const [y, m] = ui.calMonth.split("-").map(Number);
@@ -672,7 +696,7 @@ const actions = {
   async "delete-run"(el) {
     const r = runById(el.dataset.id);
     if (!r) return false;
-    const what = isDone(r) ? `your ${km(r.actual)} run on ${dayLabel(r.date)}. The kilometres you logged will be lost` : `the ${km(r.planned)} run planned for ${dayLabel(r.date)}`;
+    const what = isDone(r) ? `your ${km(r.actual)} ${isRide(r) ? "indoor cycling" : "run"} on ${dayLabel(r.date)}. The kilometres you logged will be lost` : `the ${km(r.planned)} run planned for ${dayLabel(r.date)}`;
     const ok = await ask(`Remove ${what}? Next week's suggestion is based on this week, so it changes too.`, "Remove run");
     if (!ok) return false;
     state = deleteRun(state, r.id);
@@ -682,7 +706,8 @@ const actions = {
     if (value == null || value <= 0) return false;
     const date = el.dataset.date;
     const future = date > todayKey();
-    state = { ...state, runs: [...state.runs, { id: newId(), date, planned: future ? value : null, actual: future ? null : value, long: false }] };
+    const sport = !future && document.getElementById("add-bike")?.checked ? "bike" : undefined;
+    state = { ...state, runs: [...state.runs, { id: newId(), date, planned: future ? value : null, actual: future ? null : value, long: false, sport }] };
   },
   "plan-week"(el) {
     ui.planWeek = addDays(ui.planWeek ?? defaultPlanWeek(), Number(el.dataset.delta));
@@ -793,6 +818,14 @@ document.addEventListener("change", async (e) => {
     return file && importText(await file.text());
   }
   const input = t.dataset.input;
+  if (input === "bike-toggle") {
+    // Switch the distance between running and cycling km, so a 4.5 km run becomes 9 km on the bike.
+    const field = document.getElementById(t.dataset.for);
+    const n = parseKm(field.value);
+    if (n != null) field.value = num(t.checked ? n * BIKE_RATIO : n / BIKE_RATIO);
+    document.getElementById(`${t.dataset.for}-unit`).textContent = t.checked ? "km cycled" : "km";
+    return;
+  }
   if (input === "run-km") {
     const r = runById(t.dataset.id);
     const value = parseKm(t.value);

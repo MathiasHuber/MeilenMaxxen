@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   createState, suggestWeek, runsFromItems, template, baseline, increaseCheck, streakWeeks, milestones,
-  bestFreeDay, weeklySeries, weeklyIncrease, planAhead, futurePlanned, setLong, migrate, readBackup, makeBackup, plannedTotal, actualTotal,
+  bestFreeDay, weeklySeries, weeklyIncrease, streakTotal, rideTotal, runKm, planAhead, futurePlanned, setLong, migrate, readBackup, makeBackup, plannedTotal, actualTotal,
 } from "../src/mileage.js";
 import { addDays } from "../src/dates.js";
 
@@ -177,6 +177,24 @@ test("streak counts weeks that beat the week before", () => {
   assert.equal(streakWeeks(runs, w(5)), 3);
   assert.equal(streakWeeks(runs, w(7)), 0); // a week off breaks it
   assert.equal(streakWeeks([run(w(0), 5, 5)], w(0)), 0); // the first week has nothing to beat
+});
+
+test("indoor cycling counts at half for the streak, not for running km or the plan", () => {
+  const w = (i) => addDays(MON, 7 * i);
+  const ride = (date, planned, actual) => ({ ...run(date, planned, actual), sport: "bike" });
+  // week 0: 5 km run. week 1: 4.5 km run planned, 9 km cycled instead, plus 1 km run
+  const runs = [run(w(0), 5, 5), ride(w(1), 4.5, 9), run(addDays(w(1), 2), 1, 1)];
+  assert.equal(actualTotal(runs, w(1)), 1);
+  assert.equal(rideTotal(runs, w(1)), 9);
+  assert.equal(streakTotal(runs, w(1)), 5.5);
+  assert.equal(streakWeeks(runs, w(1)), 1); // 5.5 beats 5
+  assert.equal(plannedTotal(runs, w(1)), 5.5); // the replaced run still counts as planned
+  assert.equal(runKm(ride(w(2), null, 20)), 0); // an extra ride isn't part of the plan
+  assert.deepEqual(template(runs, w(2)).map((r) => r.km), [4.5, 1]);
+  assert.equal(milestones(runs, w(1)).best, 5); // milestones are running only
+  const back = readBackup(JSON.stringify(makeBackup({ ...createState(), runs })));
+  assert.equal(back.runs[1].sport, "bike");
+  assert.equal(back.runs[0].sport, undefined);
 });
 
 test("milestones every 10 km of weekly mileage", () => {
